@@ -21,8 +21,14 @@ log = logging.getLogger("discovery")
 
 LIBRARY = "https://www.facebook.com/ads/library/"
 import os as _os
-CHROMIUM = next((c for c in ("/opt/pw-browsers/chromium", "/opt/pw-browsers/chromium-1194/chrome-linux/chrome")
-                 if _os.path.exists(c)), None)
+import glob as _glob
+# Ruta del Chromium preinstalado: cambia de versión entre imágenes, así que se busca un ejecutable real.
+CHROMIUM = next(
+    (c for c in [_os.environ.get("CHROMIUM_PATH", ""), "/opt/pw-browsers/chromium",
+                 *sorted(_glob.glob("/opt/pw-browsers/chromium-*/chrome-linux*/chrome"), reverse=True)]
+     if c and _os.path.isfile(c) and _os.access(c, _os.X_OK)),
+    None,
+)
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
