@@ -356,6 +356,7 @@ async def discover(cfg: dict, niche_keys: list[str], known_domains: set[str], ma
     seen_pages: dict[str, dict] = {}
     qualified, rejected = [], []
     n_queries = 0
+    consecutive_limits = 0
     async with AdLibrary(cfg["meta"]["country"]) as lib:
         for key in niche_keys:
             niche = cfg["niches"][key]
@@ -368,7 +369,12 @@ async def discover(cfg: dict, niche_keys: list[str], known_domains: set[str], ma
                 except RateLimited as e:
                     errors.append({"fase": "meta", "ref": q, "error": "rate limit / captcha"})
                     log.error("Rate limit en búsqueda %r: %s", q, e)
+                    consecutive_limits += 1
+                    if consecutive_limits >= 2:  # bloqueo de Meta: seguir insistiendo lo alarga
+                        log.warning("%s rate limits seguidos; pausa de 10 min", consecutive_limits)
+                        await asyncio.sleep(600)
                     continue
+                consecutive_limits = 0
                 for a in ads:
                     if a["page_id"] and a["page_id"] not in seen_pages:
                         seen_pages[a["page_id"]] = {"niche": key, "query": q, "sample": a}
