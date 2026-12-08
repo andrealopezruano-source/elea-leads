@@ -12,6 +12,7 @@ import logging
 import random
 import re
 from collections import Counter
+import os
 from datetime import datetime, timezone
 from urllib.parse import quote, urlparse
 
@@ -20,7 +21,11 @@ from playwright.async_api import async_playwright
 log = logging.getLogger("discovery")
 
 LIBRARY = "https://www.facebook.com/ads/library/"
-CHROMIUM = "/opt/pw-browsers/chromium-1194/chrome-linux/chrome"
+_CHROMIUM_CANDIDATES = [
+    "/opt/pw-browsers/chromium",  # enlace estable del entorno en la nube
+    "/opt/pw-browsers/chromium-1194/chrome-linux/chrome",
+]
+CHROMIUM = next((c for c in _CHROMIUM_CANDIDATES if os.path.exists(c)), None)  # None = el de Playwright
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
