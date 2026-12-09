@@ -20,7 +20,9 @@ from playwright.async_api import async_playwright
 log = logging.getLogger("discovery")
 
 LIBRARY = "https://www.facebook.com/ads/library/"
-CHROMIUM = "/opt/pw-browsers/chromium-1194/chrome-linux/chrome"
+import os as _os
+CHROMIUM = next((c for c in (_os.environ.get("CHROMIUM_PATH"), "/opt/pw-browsers/chromium",
+                              "/opt/pw-browsers/chromium-1194/chrome-linux/chrome") if c and _os.path.exists(c)), None)
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
@@ -322,6 +324,16 @@ async def discover(cfg: dict, niche_keys: list[str], known_domains: set[str], ma
     seen_pages: dict[str, dict] = {}
     qualified, rejected = [], []
     n_queries = 0
+    consecutive_blocks = 0
+    max_blocks = cfg["limits"].get("max_consecutive_rate_limits", 4)
+    partial = cfg.get("_partial_path")
+
+    def _save_partial():
+        if partial:
+            with open(partial, "w") as fh:
+                json.dump({"qualified": qualified, "rejected": rejected, "queries": n_queries, "errors": errors},
+                          fh, ensure_ascii=False, indent=1)
+
     async with AdLibrary(cfg["meta"]["country"]) as lib:
         for key in niche_keys:
             niche = cfg["niches"][key]
@@ -331,9 +343,17 @@ async def discover(cfg: dict, niche_keys: list[str], known_domains: set[str], ma
                 n_queries += 1
                 try:
                     _, ads = await lib.search_keyword(q)
+                    consecutive_blocks = 0
                 except RateLimited as e:
                     errors.append({"fase": "meta", "ref": q, "error": "rate limit / captcha"})
                     log.error("Rate limit en búsqueda %r: %s", q, e)
+                    consecutive_blocks += 1
+                    if consecutive_blocks >= max_blocks:
+                        log.error("%s búsquedas bloqueadas seguidas: detengo el descubrimiento", consecutive_blocks)
+                        errors.append({"fase": "meta", "ref": "descubrimiento",
+                                       "error": f"detenido tras {consecutive_blocks} rate limits seguidos"})
+                        _save_partial()
+                        return {"qualified": qualified, "rejected": rejected, "queries": n_queries}
                     continue
                 for a in ads:
                     if a["page_id"] and a["page_id"] not in seen_pages:
@@ -374,6 +394,7 @@ async def discover(cfg: dict, niche_keys: list[str], known_domains: set[str], ma
                     if ok:
                         qualified.append(page)
                         known.add(page["domain"])
+                        _save_partial()
                         log.info("✓ %s (%s) %s anuncios, desde %s", page["page_name"], page["domain"],
                                  page["active_ads"], page["oldest_active_ad"])
                     else:

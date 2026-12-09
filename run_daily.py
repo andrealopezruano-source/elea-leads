@@ -67,6 +67,8 @@ def cmd_discover(args, cfg):
     if args.known and Path(args.known).exists():
         known = {normalize_domain(l) for l in Path(args.known).read_text().splitlines() if l.strip()}
     errors: list = []
+    DAY_DIR.mkdir(parents=True, exist_ok=True)
+    cfg["_partial_path"] = str(DAY_DIR / "discovered.partial.json")
     res = asyncio.run(discover(cfg, todays_niches(cfg), known, cfg["limits"]["pages_per_day"], errors))
     res["errors"] = errors
     write_json(out, res)
