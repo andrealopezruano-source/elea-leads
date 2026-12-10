@@ -20,7 +20,8 @@ from playwright.async_api import async_playwright
 log = logging.getLogger("discovery")
 
 LIBRARY = "https://www.facebook.com/ads/library/"
-CHROMIUM = "/opt/pw-browsers/chromium-1194/chrome-linux/chrome"
+import os as _os
+CHROMIUM = next((p for p in ("/opt/pw-browsers/chromium-1194/chrome-linux/chrome", "/opt/pw-browsers/chromium") if _os.path.exists(p)), None)
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
@@ -127,6 +128,9 @@ def parse_library_html(html: str) -> tuple[int | None, list[dict], bool]:
             n = normalize_ad(ad)
             ads[n["ad_archive_id"]] = n
     return total, list(ads.values()), captcha
+
+
+SOFT_BLOCK_EMPTY_STREAK = 5  # búsquedas genéricas seguidas sin anuncios = bloqueo, no falta de anunciantes
 
 
 class AdLibrary:
@@ -322,6 +326,7 @@ async def discover(cfg: dict, niche_keys: list[str], known_domains: set[str], ma
     seen_pages: dict[str, dict] = {}
     qualified, rejected = [], []
     n_queries = 0
+    empty_streak = 0
     async with AdLibrary(cfg["meta"]["country"]) as lib:
         for key in niche_keys:
             niche = cfg["niches"][key]
@@ -335,6 +340,13 @@ async def discover(cfg: dict, niche_keys: list[str], known_domains: set[str], ma
                     errors.append({"fase": "meta", "ref": q, "error": "rate limit / captcha"})
                     log.error("Rate limit en búsqueda %r: %s", q, e)
                     continue
+                # Bloqueo suave: Meta responde 200 con "0 resultados" a búsquedas genéricas.
+                empty_streak = 0 if ads else empty_streak + 1
+                if empty_streak >= SOFT_BLOCK_EMPTY_STREAK:
+                    errors.append({"fase": "meta", "ref": q, "error":
+                                   f"bloqueo suave: {empty_streak} búsquedas seguidas con 0 anuncios; descubrimiento detenido"})
+                    log.error("Bloqueo suave de Meta: %s búsquedas seguidas vacías; me detengo", empty_streak)
+                    return {"qualified": qualified, "rejected": rejected, "queries": n_queries}
                 for a in ads:
                     if a["page_id"] and a["page_id"] not in seen_pages:
                         seen_pages[a["page_id"]] = {"niche": key, "query": q, "sample": a}
