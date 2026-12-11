@@ -26,6 +26,7 @@ import yaml
 
 from leads.copywriter import validate
 from leads.discovery_meta import discover
+from leads.discovery_typeahead import discover_typeahead
 from leads.outreach import normalize_domain, send_slots
 from leads.web_research import research_site
 
@@ -67,8 +68,14 @@ def cmd_discover(args, cfg):
     if args.known and Path(args.known).exists():
         known = {normalize_domain(l) for l in Path(args.known).read_text().splitlines() if l.strip()}
     errors: list = []
-    res = asyncio.run(discover(cfg, todays_niches(cfg), known, cfg["limits"]["pages_per_day"], errors,
-                               on_progress=lambda r: write_json(DAY_DIR / "discovered.partial.json", r)))
+    kw = {"on_progress": lambda r: write_json(DAY_DIR / "discovered.partial.json", r)}
+    if args.via == "typeahead":
+        fn = discover_typeahead
+        if args.brands:
+            kw["brand_names"] = [l.strip() for l in Path(args.brands).read_text().splitlines() if l.strip()]
+    else:
+        fn = discover
+    res = asyncio.run(fn(cfg, todays_niches(cfg), known, cfg["limits"]["pages_per_day"], errors, **kw))
     res["errors"] = errors
     write_json(out, res)
     print(f"Descubiertas {len(res['qualified'])} páginas nuevas, {len(res['rejected'])} descartadas, "
@@ -112,6 +119,9 @@ def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
     d = sub.add_parser("discover"); d.add_argument("--known"); d.add_argument("--force", action="store_true")
+    d.add_argument("--via", choices=["keyword", "typeahead"], default="keyword",
+                   help="typeahead: desplegable de páginas (si Meta bloquea la búsqueda por palabra clave)")
+    d.add_argument("--brands", help="con --via typeahead: fichero con marcas candidatas, una por línea")
     r = sub.add_parser("research"); r.add_argument("--force", action="store_true")
     s = sub.add_parser("slots"); s.add_argument("--n", type=int, default=20)
     v = sub.add_parser("validate"); v.add_argument("--subject", required=True); v.add_argument("--body-file", required=True)
