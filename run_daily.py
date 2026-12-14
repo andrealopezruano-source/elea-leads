@@ -71,11 +71,14 @@ def cmd_discover(args, cfg):
     kw = {"on_progress": lambda r: write_json(DAY_DIR / "discovered.partial.json", r)}
     if args.via == "typeahead":
         fn = discover_typeahead
+        if args.max_seconds:
+            kw["max_seconds"] = args.max_seconds
         if args.brands:
             kw["brand_names"] = [l.strip() for l in Path(args.brands).read_text().splitlines() if l.strip()]
     else:
         fn = discover
-    res = asyncio.run(fn(cfg, todays_niches(cfg), known, cfg["limits"]["pages_per_day"], errors, **kw))
+    niches = args.niches.split(",") if args.niches else todays_niches(cfg)
+    res = asyncio.run(fn(cfg, niches, known, cfg["limits"]["pages_per_day"], errors, **kw))
     res["errors"] = errors
     write_json(out, res)
     print(f"Descubiertas {len(res['qualified'])} páginas nuevas, {len(res['rejected'])} descartadas, "
@@ -121,6 +124,8 @@ def main():
     d = sub.add_parser("discover"); d.add_argument("--known"); d.add_argument("--force", action="store_true")
     d.add_argument("--via", choices=["keyword", "typeahead"], default="keyword",
                    help="typeahead: desplegable de páginas (si Meta bloquea la búsqueda por palabra clave)")
+    d.add_argument("--niches", help="lista de nichos separada por comas (por defecto, la rotación del día)")
+    d.add_argument("--max-seconds", type=int, help="con --via typeahead: para limpio y guarda al llegar a este tiempo")
     d.add_argument("--brands", help="con --via typeahead: fichero con marcas candidatas, una por línea")
     r = sub.add_parser("research"); r.add_argument("--force", action="store_true")
     s = sub.add_parser("slots"); s.add_argument("--n", type=int, default=20)

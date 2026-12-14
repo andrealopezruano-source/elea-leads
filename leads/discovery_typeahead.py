@@ -12,6 +12,7 @@ import asyncio
 import json
 import logging
 import random
+import time
 
 from .discovery_meta import LIBRARY, AdLibrary, is_candidate, parse_library_html, summarize_page
 
@@ -37,13 +38,20 @@ async def _page_view(lib: AdLibrary, pid: str) -> tuple[int | None, list[dict]]:
 
 async def discover_typeahead(cfg: dict, niche_keys: list[str], known_domains: set[str], max_pages: int,
                              errors: list, on_progress=None, max_views: int = 120,
-                             brand_names: list[str] | None = None) -> dict:
+                             brand_names: list[str] | None = None, max_seconds: int | None = None) -> dict:
     """Con `brand_names` busca esas marcas (candidatas encontradas fuera de Meta) y solo abre
     las páginas sugeridas cuyo nombre contiene la marca."""
     known = set(known_domains)
     qualified, rejected = [], []
     seen: set[str] = set()
     n_queries = views = fails = 0
+    deadline = time.monotonic() + max_seconds if max_seconds else None
+    timed_out = lambda: deadline is not None and time.monotonic() > deadline
+
+    def progress():
+        if on_progress:
+            on_progress({"qualified": qualified, "rejected": rejected, "queries": n_queries,
+                         "page_views": views, "errors": errors, "partial": True})
     async with AdLibrary(cfg["meta"]["country"], delay=(2.0, 4.0)) as lib:
         page = lib._page
         sugg: dict[str, dict] = {}
@@ -67,7 +75,7 @@ async def discover_typeahead(cfg: dict, niche_keys: list[str], known_domains: se
                 [(k, q) for k in niche_keys for q in cfg["niches"][k]["queries"]])
         for key, q in plan:
             if True:
-                if len(qualified) >= max_pages or views >= max_views or fails >= 4:
+                if len(qualified) >= max_pages or views >= max_views or fails >= 4 or timed_out():
                     break
                 n_queries += 1
                 sugg.clear()
@@ -90,7 +98,7 @@ async def discover_typeahead(cfg: dict, niche_keys: list[str], known_domains: se
                     cands = [s for s in cands if norm(q) in norm(s["name"]) or norm(s["name"]) in norm(q)][:3]
                 log.info("%r → %s páginas sugeridas", q, len(cands))
                 for s in cands:
-                    if len(qualified) >= max_pages or views >= max_views or fails >= 4:
+                    if len(qualified) >= max_pages or views >= max_views or fails >= 4 or timed_out():
                         break
                     pid = s["page_id"]
                     seen.add(pid)
@@ -121,12 +129,14 @@ async def discover_typeahead(cfg: dict, niche_keys: list[str], known_domains: se
                         known.add(pg["domain"])
                         log.info("✓ %s (%s) %s anuncios, desde %s", pg["page_name"], pg["domain"],
                                  pg["active_ads"], pg["oldest_active_ad"])
-                        if on_progress:
-                            on_progress({"qualified": qualified, "rejected": rejected, "queries": n_queries,
-                                         "errors": errors, "partial": True})
                     else:
                         rejected.append({"page_id": pid, "page_name": pg["page_name"], "domain": pg["domain"],
                                          "motivo": why, "niche": key})
+                    if not ok:
+                        log.info("✗ %s (%s): %s", pg["page_name"], pg["domain"], why)
+                    progress()
+        if timed_out():
+            errors.append({"fase": "meta", "ref": "tiempo", "error": f"límite de {max_seconds}s alcanzado; descubrimiento parado con lo guardado"})
         if fails >= 4:
             errors.append({"fase": "meta", "ref": "vista de página", "error": "4 fallos seguidos; descubrimiento detenido"})
     return {"qualified": qualified, "rejected": rejected, "queries": n_queries, "page_views": views,
