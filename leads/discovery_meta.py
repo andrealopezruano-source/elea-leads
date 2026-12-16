@@ -20,7 +20,7 @@ from playwright.async_api import async_playwright
 log = logging.getLogger("discovery")
 
 LIBRARY = "https://www.facebook.com/ads/library/"
-CHROMIUM = "/opt/pw-browsers/chromium-1194/chrome-linux/chrome"
+CHROMIUM = "/opt/pw-browsers/chromium"
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
@@ -162,7 +162,8 @@ class AdLibrary:
             await self._page.wait_for_timeout(4000)
             html = await self._page.content()
             total, ads, captcha = parse_library_html(html)
-            if resp and resp.status == 200 and not captcha and (ads or total == 0):
+            # Meta a veces responde 403 con los anuncios incrustados: si hay anuncios, valen
+            if not captcha and (ads or (resp and resp.status == 200 and total == 0)):
                 return total, ads
             wait = 30 * (attempt + 1)
             log.warning("Ad Library sin datos (status=%s captcha=%s); reintento en %ss", resp and resp.status, captcha, wait)
@@ -322,6 +323,7 @@ async def discover(cfg: dict, niche_keys: list[str], known_domains: set[str], ma
     seen_pages: dict[str, dict] = {}
     qualified, rejected = [], []
     n_queries = 0
+    empty_queries = 0
     async with AdLibrary(cfg["meta"]["country"]) as lib:
         for key in niche_keys:
             niche = cfg["niches"][key]
@@ -335,6 +337,8 @@ async def discover(cfg: dict, niche_keys: list[str], known_domains: set[str], ma
                     errors.append({"fase": "meta", "ref": q, "error": "rate limit / captcha"})
                     log.error("Rate limit en búsqueda %r: %s", q, e)
                     continue
+                if not ads:
+                    empty_queries += 1
                 for a in ads:
                     if a["page_id"] and a["page_id"] not in seen_pages:
                         seen_pages[a["page_id"]] = {"niche": key, "query": q, "sample": a}
@@ -381,4 +385,9 @@ async def discover(cfg: dict, niche_keys: list[str], known_domains: set[str], ma
                                          "motivo": why, "niche": key})
             if len(qualified) >= max_pages:
                 break
+    if n_queries and empty_queries == n_queries:
+        # Búsquedas genéricas sin un solo anuncio: es el bloqueo suave de Meta (200 con 0 resultados)
+        errors.append({"fase": "meta", "ref": f"{n_queries} búsquedas",
+                       "error": "bloqueo suave: 0 anuncios en todas las búsquedas por palabra clave"})
+        log.error("Posible bloqueo suave de Meta: 0 anuncios en %s búsquedas", n_queries)
     return {"qualified": qualified, "rejected": rejected, "queries": n_queries}
