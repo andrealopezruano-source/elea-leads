@@ -67,7 +67,11 @@ def cmd_discover(args, cfg):
     if args.known and Path(args.known).exists():
         known = {normalize_domain(l) for l in Path(args.known).read_text().splitlines() if l.strip()}
     errors: list = []
-    res = asyncio.run(discover(cfg, todays_niches(cfg), known, cfg["limits"]["pages_per_day"], errors))
+    partial = DAY_DIR / "discovered.partial.json"
+    max_s = cfg["limits"].get("discover_max_minutes")
+    res = asyncio.run(discover(cfg, todays_niches(cfg), known, cfg["limits"]["pages_per_day"], errors,
+                               on_progress=lambda r: write_json(partial, {**r, "errors": errors}),
+                               max_seconds=max_s * 60 if max_s else None))
     res["errors"] = errors
     write_json(out, res)
     print(f"Descubiertas {len(res['qualified'])} páginas nuevas, {len(res['rejected'])} descartadas, "

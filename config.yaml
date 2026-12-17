@@ -18,6 +18,7 @@ limits:
   apollo_reveal_credits_per_day: 0   # 0 = no gastar créditos; el email lo añade Andrea a mano
   pages_per_day: 30          # páginas nuevas cualificadas a investigar cada día
   query_variants: 10
+  discover_max_minutes: 40   # corta el descubrimiento a tiempo y guarda lo encontrado
   min_days_active_oldest_ad: 30
   min_active_ads: 3
 
