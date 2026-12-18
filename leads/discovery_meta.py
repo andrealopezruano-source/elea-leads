@@ -20,7 +20,18 @@ from playwright.async_api import async_playwright
 log = logging.getLogger("discovery")
 
 LIBRARY = "https://www.facebook.com/ads/library/"
-CHROMIUM = "/opt/pw-browsers/chromium-1194/chrome-linux/chrome"
+def _find_chromium() -> str | None:
+    """Ruta del Chromium del entorno en la nube (cambia de versión); None = el de Playwright."""
+    import glob
+    import os
+    for c in [os.environ.get("CHROMIUM_PATH", ""), "/opt/pw-browsers/chromium",
+              *sorted(glob.glob("/opt/pw-browsers/chromium-*/chrome-linux*/chrome"), reverse=True)]:
+        if c and os.path.isfile(c) and os.access(c, os.X_OK):
+            return c
+    return None
+
+
+CHROMIUM = _find_chromium()
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
