@@ -173,7 +173,8 @@ class AdLibrary:
             await self._page.wait_for_timeout(4000)
             html = await self._page.content()
             total, ads, captcha = parse_library_html(html)
-            if resp and resp.status == 200 and not captcha and (ads or total == 0):
+            # Meta a veces responde 403 con los anuncios completos: si hay datos, valen.
+            if not captcha and (ads or (resp and resp.status == 200 and total == 0)):
                 return total, ads
             wait = 30 * (attempt + 1)
             log.warning("Ad Library sin datos (status=%s captcha=%s); reintento en %ss", resp and resp.status, captcha, wait)
