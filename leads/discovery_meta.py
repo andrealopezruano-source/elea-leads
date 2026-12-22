@@ -20,7 +20,16 @@ from playwright.async_api import async_playwright
 log = logging.getLogger("discovery")
 
 LIBRARY = "https://www.facebook.com/ads/library/"
-CHROMIUM = "/opt/pw-browsers/chromium-1194/chrome-linux/chrome"
+def _find_chromium() -> str:
+    import glob, os
+    for pat in ("/opt/pw-browsers/chromium/chrome-linux*/chrome", "/opt/pw-browsers/chromium-*/chrome-linux*/chrome"):
+        hits = sorted(glob.glob(pat))
+        if hits and os.access(hits[-1], os.X_OK):
+            return hits[-1]
+    return "/opt/pw-browsers/chromium/chrome-linux64/chrome"
+
+
+CHROMIUM = _find_chromium()
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
@@ -162,7 +171,8 @@ class AdLibrary:
             await self._page.wait_for_timeout(4000)
             html = await self._page.content()
             total, ads, captcha = parse_library_html(html)
-            if resp and resp.status == 200 and not captcha and (ads or total == 0):
+            # Meta a veces responde 403 con los anuncios completos: si hay datos, valen.
+            if not captcha and (ads or (resp and resp.status == 200 and total == 0)):
                 return total, ads
             wait = 30 * (attempt + 1)
             log.warning("Ad Library sin datos (status=%s captcha=%s); reintento en %ss", resp and resp.status, captcha, wait)
@@ -315,18 +325,28 @@ def is_candidate(page: dict, cfg: dict, known_domains: set[str]) -> tuple[bool, 
 
 
 async def discover(cfg: dict, niche_keys: list[str], known_domains: set[str], max_pages: int,
-                   errors: list | None = None) -> dict:
-    """Devuelve {'qualified': [...], 'rejected': [...], 'queries': n}."""
+                   errors: list | None = None, on_progress=None, max_seconds: float | None = None) -> dict:
+    """Devuelve {'qualified': [...], 'rejected': [...], 'queries': n}.
+
+    on_progress(parcial) se llama tras cada página analizada (guardado incremental) y
+    max_seconds corta el descubrimiento a tiempo para no perder lo ya encontrado.
+    """
+    import time
+    t0 = time.monotonic()
     errors = errors if errors is not None else []
+
+    def out_of_time() -> bool:
+        return max_seconds is not None and time.monotonic() - t0 > max_seconds
     known = set(known_domains)
     seen_pages: dict[str, dict] = {}
     qualified, rejected = [], []
     n_queries = 0
+    blocked = 0  # búsquedas seguidas sin datos: a la 5.ª se para para no insistir contra el límite de Meta
     async with AdLibrary(cfg["meta"]["country"]) as lib:
         for key in niche_keys:
             niche = cfg["niches"][key]
             for q in build_queries(niche, cfg["offer_terms"], cfg["limits"].get("query_variants", 10)):
-                if len(qualified) >= max_pages:
+                if len(qualified) >= max_pages or out_of_time() or blocked >= 5:
                     break
                 n_queries += 1
                 try:
@@ -334,13 +354,16 @@ async def discover(cfg: dict, niche_keys: list[str], known_domains: set[str], ma
                 except RateLimited as e:
                     errors.append({"fase": "meta", "ref": q, "error": "rate limit / captcha"})
                     log.error("Rate limit en búsqueda %r: %s", q, e)
+                    blocked += 1
                     continue
+                log.info("Búsqueda %r: %d anuncios", q, len(ads))
+                blocked = 0 if ads else blocked + 1
                 for a in ads:
                     if a["page_id"] and a["page_id"] not in seen_pages:
                         seen_pages[a["page_id"]] = {"niche": key, "query": q, "sample": a}
                 # Prefiltro barato antes de abrir la página
                 for pid, info in list(seen_pages.items()):
-                    if info.get("done") or len(qualified) >= max_pages:
+                    if info.get("done") or len(qualified) >= max_pages or out_of_time():
                         continue
                     info["done"] = True
                     s = info["sample"]
@@ -379,6 +402,12 @@ async def discover(cfg: dict, niche_keys: list[str], known_domains: set[str], ma
                     else:
                         rejected.append({"page_id": pid, "page_name": page["page_name"], "domain": page["domain"],
                                          "motivo": why, "niche": key})
-            if len(qualified) >= max_pages:
+                    if on_progress:
+                        on_progress({"qualified": qualified, "rejected": rejected, "queries": n_queries})
+            if len(qualified) >= max_pages or out_of_time() or blocked >= 5:
+                if blocked >= 5:
+                    log.error("Descubrimiento detenido: %d búsquedas seguidas sin datos (bloqueo de Meta)", blocked)
+                if out_of_time():
+                    log.warning("Descubrimiento detenido por límite de tiempo (%ss)", max_seconds)
                 break
     return {"qualified": qualified, "rejected": rejected, "queries": n_queries}
