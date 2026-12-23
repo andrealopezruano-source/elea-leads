@@ -341,7 +341,7 @@ async def discover(cfg: dict, niche_keys: list[str], known_domains: set[str], ma
     seen_pages: dict[str, dict] = {}
     qualified, rejected = [], []
     n_queries = 0
-    blocked = 0  # búsquedas seguidas sin datos: a la 5.ª se para para no insistir contra el límite de Meta
+    blocked = 0  # búsquedas o vistas de página seguidas sin datos: a la 5.ª se para para no insistir contra el límite de Meta
     async with AdLibrary(cfg["meta"]["country"]) as lib:
         for key in niche_keys:
             niche = cfg["niches"][key]
@@ -363,7 +363,7 @@ async def discover(cfg: dict, niche_keys: list[str], known_domains: set[str], ma
                         seen_pages[a["page_id"]] = {"niche": key, "query": q, "sample": a}
                 # Prefiltro barato antes de abrir la página
                 for pid, info in list(seen_pages.items()):
-                    if info.get("done") or len(qualified) >= max_pages or out_of_time():
+                    if info.get("done") or len(qualified) >= max_pages or out_of_time() or blocked >= 5:
                         continue
                     info["done"] = True
                     s = info["sample"]
@@ -378,14 +378,21 @@ async def discover(cfg: dict, niche_keys: list[str], known_domains: set[str], ma
                         sel = await lib.select_page(s["page_name"], pid)
                     except RateLimited:
                         errors.append({"fase": "meta", "ref": pid, "error": "rate limit / captcha"})
+                        blocked += 1
                         continue
                     except Exception as e:  # noqa: BLE001  (cambio en la interfaz de Meta)
                         log.warning("Desplegable falló para %s (%s); uso la vista de página por URL", pid, e)
-                        total, page_ads = await lib.page_ads(pid)
+                        try:
+                            total, page_ads = await lib.page_ads(pid)
+                        except RateLimited:
+                            errors.append({"fase": "meta", "ref": pid, "error": "rate limit / captcha"})
+                            blocked += 1
+                            continue
                         sel = {"chosen": {"page_id": pid}, "suggestions": [], "total": total, "ads": page_ads}
                     if not sel["chosen"] or sel["chosen"]["page_id"] != pid:
                         errors.append({"fase": "meta", "ref": pid, "error": "la página no aparece en el desplegable"})
                         continue
+                    blocked = 0 if sel["ads"] else blocked
                     page = summarize_page(pid, sel["total"], sel["ads"])
                     page.update({
                         "niche": key, "found_with_query": info["query"],
@@ -406,7 +413,7 @@ async def discover(cfg: dict, niche_keys: list[str], known_domains: set[str], ma
                         on_progress({"qualified": qualified, "rejected": rejected, "queries": n_queries})
             if len(qualified) >= max_pages or out_of_time() or blocked >= 5:
                 if blocked >= 5:
-                    log.error("Descubrimiento detenido: %d búsquedas seguidas sin datos (bloqueo de Meta)", blocked)
+                    log.error("Descubrimiento detenido: %d búsquedas o vistas seguidas sin datos (bloqueo de Meta)", blocked)
                 if out_of_time():
                     log.warning("Descubrimiento detenido por límite de tiempo (%ss)", max_seconds)
                 break
